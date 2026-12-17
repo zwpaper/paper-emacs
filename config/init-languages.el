@@ -189,11 +189,185 @@
 (define-derived-mode helm-mode yaml-mode "helm"
   "Major mode for editing Kubernetes Helm templates.")
 
+;; Inline Mermaid diagram rendering in Markdown buffers
+(defvar my/mermaid-cache-dir
+  (expand-file-name "mermaid-cache" temporary-file-directory)
+  "Directory used to cache rendered Mermaid PNG diagrams.")
+
+(defvar my/mermaid-theme "dark"
+  "Mermaid CLI theme (`dark', `default', `forest', or `neutral').")
+
+(defun my/mermaid--find-mmdc ()
+  "Locate the `mmdc' executable."
+  (or (executable-find "mmdc")
+      (let ((volta-mmdc (expand-file-name "~/.volta/bin/mmdc")))
+        (when (file-executable-p volta-mmdc) volta-mmdc))))
+
+(defun my/mermaid--chrome-path ()
+  "Return the system Chrome executable path on macOS if available."
+  (seq-find #'file-executable-p
+            '("/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+              "/Applications/Chromium.app/Contents/MacOS/Chromium"
+              "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge")))
+
+(defun my/mermaid--block-at-point ()
+  "Return plist (:start :end :code) for the fenced ```mermaid block at point."
+  (save-excursion
+    (let ((orig (point))
+          (open-re "^[ \t]*```[ \t]*mermaid\\b.*$")
+          (close-re "^[ \t]*```[ \t]*$"))
+      (end-of-line)
+      (when (re-search-backward open-re nil t)
+        (let ((code-start (1+ (line-end-position))))
+          (forward-line 1)
+          (when (re-search-forward close-re nil t)
+            (let ((code-end (line-beginning-position))
+                  (block-end (line-end-position)))
+              (when (and (<= code-start orig) (<= orig block-end))
+                (list :start code-start
+                      :end block-end
+                      :code (buffer-substring-no-properties code-start code-end))))))))))
+
+(defun my/mermaid--clear-overlay-at (pos)
+  "Remove any Mermaid preview overlay at POS."
+  (dolist (ov (overlays-in (max (point-min) (1- pos))
+                           (min (point-max) (1+ pos))))
+    (when (overlay-get ov 'my/mermaid-overlay)
+      (delete-overlay ov))))
+
+(defun my/mermaid--show-inline (buffer pos png-file)
+  "Attach an inline PNG-FILE overlay at POS in BUFFER."
+  (when (and (buffer-live-p buffer) (file-exists-p png-file))
+    (with-current-buffer buffer
+      (my/mermaid--clear-overlay-at pos)
+      (let* ((max-w (if (display-graphic-p)
+                        (max 300 (min 900 (- (window-body-width nil t) 40)))
+                      800))
+             (img (create-image png-file 'png nil :max-width max-w))
+             (ov (make-overlay pos pos)))
+        (overlay-put ov 'my/mermaid-overlay t)
+        (overlay-put ov 'evaporate t)
+        (overlay-put ov 'after-string
+                     (concat "\n" (propertize " " 'display img) "\n"))))))
+
+(defun my/mermaid--render-code (code callback)
+  "Render Mermaid CODE to a cached PNG and invoke CALLBACK with its path."
+  (let ((mmdc (my/mermaid--find-mmdc)))
+    (unless mmdc
+      (user-error "Cannot find `mmdc' (install via `npm install -g @mermaid-js/mermaid-cli')"))
+    (unless (file-directory-p my/mermaid-cache-dir)
+      (make-directory my/mermaid-cache-dir t))
+    (let* ((hash (secure-hash 'sha1 (concat my/mermaid-theme "\n" code)))
+           (mmd-file (expand-file-name (concat hash ".mmd") my/mermaid-cache-dir))
+           (png-file (expand-file-name (concat hash ".png") my/mermaid-cache-dir)))
+      (if (file-exists-p png-file)
+          (funcall callback png-file)
+        (with-temp-file mmd-file
+          (insert code))
+        (let* ((chrome (my/mermaid--chrome-path))
+               (process-environment
+                (if chrome
+                    (cons (concat "PUPPETEER_EXECUTABLE_PATH=" chrome)
+                          process-environment)
+                  process-environment)))
+          (message "Rendering Mermaid diagram...")
+          (make-process
+           :name "mmdc-render"
+           :buffer " *mmdc-render*"
+           :command (list mmdc
+                          "-i" mmd-file
+                          "-o" png-file
+                          "-t" my/mermaid-theme
+                          "-b" "transparent"
+                          "-s" "2")
+           :sentinel
+           (lambda (proc _event)
+             (when (eq (process-status proc) 'exit)
+               (if (and (= (process-exit-status proc) 0)
+                        (file-exists-p png-file))
+                   (progn
+                     (funcall callback png-file)
+                     (message "Mermaid diagram rendered."))
+                 (message "Mermaid render failed (see buffer ` *mmdc-render*')"))))))
+        nil))))
+
+(defun my/markdown-mermaid-render-at-point ()
+  "Render the fenced ```mermaid block at point inline below the block."
+  (interactive)
+  (let ((block (my/mermaid--block-at-point)))
+    (unless block
+      (user-error "Point is not inside a ```mermaid code block"))
+    (let ((buf (current-buffer))
+          (pos (copy-marker (plist-get block :end))))
+      (my/mermaid--render-code
+       (plist-get block :code)
+       (lambda (png-file)
+         (my/mermaid--show-inline buf (marker-position pos) png-file)
+         (set-marker pos nil))))))
+
+(defun my/markdown-mermaid-render-buffer (&optional silent)
+  "Render all fenced ```mermaid blocks in the current Markdown buffer inline.
+When SILENT is non-nil, suppress echo-area messages when no blocks are found."
+  (interactive)
+  (when (and (display-graphic-p) (my/mermaid--find-mmdc))
+    (let ((buf (current-buffer))
+          (count 0))
+      (save-excursion
+        (goto-char (point-min))
+        (while (re-search-forward "^[ \t]*```[ \t]*mermaid\\b.*$" nil t)
+          (let ((code-start (1+ (line-end-position))))
+            (when (re-search-forward "^[ \t]*```[ \t]*$" nil t)
+              (let ((code (buffer-substring-no-properties code-start (line-beginning-position)))
+                    (pos (copy-marker (line-end-position))))
+                (setq count (1+ count))
+                (my/mermaid--render-code
+                 code
+                 (lambda (png-file)
+                   (my/mermaid--show-inline buf (marker-position pos) png-file)
+                   (set-marker pos nil))))))))
+      (cond
+       ((> count 0)
+        (unless silent
+          (message "Rendering %d Mermaid diagram(s)..." count)))
+       ((not silent)
+        (message "No ```mermaid blocks found in buffer."))))))
+
+(defun my/markdown-mermaid-auto-setup ()
+  "Auto-render Mermaid diagrams on open and refresh on save in GUI Emacs."
+  (when (display-graphic-p)
+    (my/markdown-mermaid-render-buffer t)
+    (add-hook 'after-save-hook
+              (lambda () (my/markdown-mermaid-render-buffer t))
+              nil t)))
+
+(defun my/markdown-mermaid-clear ()
+  "Remove all inline Mermaid diagram overlays in the current buffer."
+  (interactive)
+  (remove-overlays (point-min) (point-max) 'my/mermaid-overlay t)
+  (message "Cleared Mermaid previews."))
+
+(defun my/markdown-mermaid-open-at-point ()
+  "Render the ```mermaid block at point and open it in another window."
+  (interactive)
+  (let ((block (my/mermaid--block-at-point)))
+    (unless block
+      (user-error "Point is not inside a ```mermaid code block"))
+    (my/mermaid--render-code
+     (plist-get block :code)
+     (lambda (png-file)
+       (find-file-other-window png-file)))))
+
 (use-package markdown-mode
   :commands (markdown-mode gfm-mode)
   :mode (("README\\.md\\'" . gfm-mode)
          ("\\.md\\'"       . gfm-mode)
          ("\\.markdown\\'" . markdown-mode))
+  :hook (markdown-mode . my/markdown-mermaid-auto-setup)
+  :bind (:map markdown-mode-map
+              ("C-c m p" . my/markdown-mermaid-render-at-point)
+              ("C-c m a" . my/markdown-mermaid-render-buffer)
+              ("C-c m c" . my/markdown-mermaid-clear)
+              ("C-c m o" . my/markdown-mermaid-open-at-point))
   :config
   (when-let* ((pandoc (executable-find "pandoc")))
     (setq markdown-command pandoc)))
