@@ -1,6 +1,10 @@
 # emacs general
 elpa
 custom.el
+eln-cache/
+auto-save-list/
+quelpa/
+tree-sitter/
 
 # emacs gen file
 README.el
@@ -11,6 +15,7 @@ tramp
 transient/
 url/
 bookmarks
+blink-search.db
 
 # Manually download
 plugin/*.el

@@ -1,71 +1,18 @@
-;;; package --- Summary
-;; C++, C, Rust
+;;; init-languages.el --- Programming languages, Tree-sitter, and Flycheck -*- lexical-binding: t; -*-
+
 ;;; Commentary:
+;; Built-in Tree-sitter mode remapping, Flycheck, Go, Rust, Lua, YAML/Helm,
+;; Markdown, Docker, Fish, Groovy, and Beancount.
 
 ;;; Code:
 
-(eval-when-compile
-  (require 'init-const))
+(require 'project)
 
-(use-package copilot
-  :load-path "~/code/copilot.el"
-  :ensure nil
-  :hook
-  (prog-mode . copilot-mode)
-  :bind
-  (:map copilot-mode-map
-        ("M-n e" . copilot-accept-completion-by-line)
-        ("M-n w" . copilot-accept-completion-by-word)
-        ("M-n a" . copilot-accept-completion)))
-
-(use-package lsp-bridge
-  :commands lsp-bridge-mode
-  :load-path "~/code/el/lsp-bridge"
-  :ensure nil
-  :bind
-  (:map lsp-bridge-mode-map
-        ("M-." . lsp-bridge-find-def)
-        ("M-n i" . lsp-bridge-find-impl)
-        ("M-n RET" . lsp-bridge-code-action)
-        ("M-n ." . lsp-bridge-find-def-other-window)
-        ("M-," . lsp-bridge-find-def-return)
-        ("M-n d" . lsp-bridge-lookup-documentation)
-        ("M-n r" . lsp-bridge-rename)
-        ("M-n n" . lsp-bridge-diagnostic-jump-next)
-        ("M-n p" . lsp-bridge-diagnostic-jump-prev)
-        ("M-n l" . lsp-bridge-diagnostic-list)
-        ("M-n q" . lsp-bridge-restart-process))
-
-  :init
-  (use-package markdown-mode)
-  (use-package posframe)
-  (setq lsp-bridge-enable-mode-line nil)
-
-  :hook
-  (prog-mode . lsp-bridge-mode)
-
-  :config
-  (setq lsp-bridge-enable-mode-line nil)
-  (local-unset-key (kbd "M-,"))
-  (local-unset-key (kbd "M-."))
-  (setq lsp-bridge-enable-auto-format-code t)
-  (setq lsp-bridge-auto-format-code-idle 3)
-  (setq markdown-enable-highlighting-syntax t)
-  (setq acm-enable-codeium t)
-  (setq acm-enable-copilot t)
-
-  ;; (use-package format-all
-  ;;   :config
-  ;;   (add-hook 'prog-mode-hook 'format-all-mode)
-  ;;   :bind
-  ;;   (:map lsp-bridge-mode-map ;; no format-all-mode-map, use lsp bridge
-  ;;         ("M-n f" . format-all-buffer)))
-  )
-
-(when (treesit-available-p)
+;; Built-in Tree-sitter (Emacs 29+)
+(when (and (fboundp 'treesit-available-p) (treesit-available-p))
   (require 'treesit)
-  (global-set-key (kbd "C-M-a") 'treesit-beginning-of-defun)
-  (global-set-key (kbd "C-M-e") 'treesit-end-of-defun)
+  (global-set-key (kbd "C-M-a") #'treesit-beginning-of-defun)
+  (global-set-key (kbd "C-M-e") #'treesit-end-of-defun)
 
   (setq major-mode-remap-alist
         '((c-mode          . c-ts-mode)
@@ -73,199 +20,205 @@
           (conf-toml-mode  . toml-ts-mode)
           (csharp-mode     . csharp-ts-mode)
           (css-mode        . css-ts-mode)
-          (go-mode       . go-ts-mode)
-          (go-mod-mode       . go-mod-ts-mode)
+          (go-mode         . go-ts-mode)
+          (go-mod-mode     . go-mod-ts-mode)
           (java-mode       . java-ts-mode)
           (js-mode         . js-ts-mode)
-          (json-mode         . json-ts-mode)
           (javascript-mode . js-ts-mode)
+          (json-mode       . json-ts-mode)
           (js-json-mode    . json-ts-mode)
           (python-mode     . python-ts-mode)
           (ruby-mode       . ruby-ts-mode)
           (rust-mode       . rust-ts-mode)
           (sh-mode         . bash-ts-mode)
-          (yaml-mode         . yaml-ts-mode)))
+          (yaml-mode       . yaml-ts-mode)))
+
+  ;; Built-in TypeScript / TSX Tree-sitter modes
+  (add-to-list 'auto-mode-alist '("\\.ts\\'"  . typescript-ts-mode))
+  (add-to-list 'auto-mode-alist '("\\.tsx\\'" . tsx-ts-mode))
 
   (defun show-current-function-name ()
-    "Show the current function name in the message area."
+    "Display the enclosing Tree-sitter function signature in the echo area."
     (interactive)
     (let ((node (treesit-node-at (point)))
-          (branch nil)
-          (struct-name-node nil)
-          (function-node nil)
-          (function-name-node nil)
-          (args-node nil)
-          (return-type-node nil))
+          branch
+          function-node
+          function-name-node
+          args-node
+          return-type-node)
       (while node
         (push (treesit-node-type node) branch)
-        (if (member (treesit-node-type node) '("function" "function_declaration" "defun" "method" "method_declaration"))
+        (if (member (treesit-node-type node)
+                    '("function" "function_declaration" "defun" "method" "method_declaration"))
             (setq function-node node
                   node nil)
           (setq node (treesit-node-parent node))))
       (when function-node
-        ;; Assuming the function name is a direct child of the function node
-        (setq function-name-node (treesit-node-child-by-field-name function-node "name"))
-        (setq args-node (treesit-node-child-by-field-name function-node "parameters"))
-        (setq return-type-node (treesit-node-child-by-field-name function-node "return_type")))
-
+        (setq function-name-node (treesit-node-child-by-field-name function-node "name")
+              args-node          (treesit-node-child-by-field-name function-node "parameters")
+              return-type-node   (treesit-node-child-by-field-name function-node "return_type")))
       (if function-name-node
           (message "Function: %s(%s) -> %s"
                    (treesit-node-text function-name-node)
                    (if args-node (treesit-node-text args-node) "")
                    (if return-type-node (treesit-node-text return-type-node) ""))
-        (message "Tree branch: %s" (mapconcat 'identity (reverse branch) " -> ")))))
+        (message "Tree branch: %s" (mapconcat #'identity (nreverse branch) " -> ")))))
 
-  (global-set-key (kbd "M-n f") 'show-current-function-name)
+  (global-set-key (kbd "M-n f") #'show-current-function-name))
 
-  (use-package treesit-fold
-    :ensure nil
-    :load-path "~/code/z/treesit-fold"
-    :init
-    (treesit-fold-mode)
-    :hook
-    (go-ts-mode . treesit-fold-mode)
-    (yaml-ts-mode . treesit-fold-mode)
-    (rust-ts-mode . treesit-fold-mode)
-    (json-ts-mode . treesit-fold-mode)
-    :bind
-    ("M-m t" . treesit-fold-toggle)
-    ("M-m c" . treesit-fold-close)
-    ("M-m a" . treesit-fold-open)
-    )
-  )
-
-;; (use-package tree-sitter
-;;   :config
-;;   (use-package tree-sitter-langs)
-;;   (use-package ts-fold
-;;     :ensure nil
-;;     :load-path "~/code/z/ts-fold"
-;;     :config
-;;     (advice-add 'line-reminder-transfer-to-saved-lines :after
-;;                 ;; Refresh indicators for package `ts-fold'.
-;;                 #'ts-fold-indicators-refresh)
-;;     :bind
-;;     (:map ts-fold-mode
-;;           ("M-n f" . ts-fold-toggle)
-;;           ("M-n c" . ts-fold-close)
-;;           ("M-n a" . ts-fold-open))
-;;     ))
-
-
-(use-package dash-at-point
-  :load-path "plugin/dash-at-point"
-  :ensure nil
-  :init
-  (global-unset-key (kbd "C-c d"))
-  :bind
-  (("C-c d" . dash-at-point)
-   ("C-c e" . dash-at-point-with-docset)))
-
-;; YASnippet
-(use-package yasnippet
-  :init
-  (use-package yasnippet-snippets)
-  :config
-  (define-key yas-minor-mode-map (kbd "C-o") 'yas-expand)
-  (yas-global-mode 1))
-
-
+;; Syntax checking (Flycheck)
 (use-package flycheck
-  :diminish flycheck-mode
   :hook (after-init . global-flycheck-mode)
-  :init
-  (use-package flycheck-golangci-lint
-    :hook (go-mode . flycheck-golangci-lint-setup))
+  :custom
+  (flycheck-indication-mode 'right-fringe)
+  (flycheck-emacs-lisp-load-path 'inherit)
+  (flycheck-check-syntax-automatically '(save mode-enabled))
   :config
-  (setq flycheck-indication-mode 'right-fringe)
-  (setq flycheck-emacs-lisp-load-path 'inherit)
-  (setq-default flycheck-disabled-checkers '(emacs-lisp-checkdoc))
+  (setq-default flycheck-disabled-checkers '(emacs-lisp-checkdoc)))
 
-  ;; Only check while saving and opening files
-  (setq flycheck-check-syntax-automatically '(save mode-enabled))
-  ;; Display Flycheck errors in GUI tooltips
-  (if (display-graphic-p)
-      (if emacs/>=26p
-          (use-package flycheck-posframe
-            :hook (flycheck-mode . flycheck-posframe-mode)
-            :config
-            (flycheck-posframe-configure-pretty-defaults))
+(use-package flycheck-golangci-lint
+  :after flycheck
+  :hook ((go-mode go-ts-mode) . flycheck-golangci-lint-setup))
 
-        (use-package flycheck-pos-tip
-          :defines flycheck-pos-tip-timeout
-          :hook (global-flycheck-mode . flycheck-pos-tip-mode)
-          :config (setq flycheck-pos-tip-timeout 30)))
-    (use-package flycheck-popup-tip
-      :hook (flycheck-mode . flycheck-popup-tip-mode))))
+(use-package flycheck-posframe
+  :if (display-graphic-p)
+  :after flycheck
+  :hook (flycheck-mode . flycheck-posframe-mode)
+  :config
+  (flycheck-posframe-configure-pretty-defaults))
 
-;; (use-package google-c-style
-;;   :hook
-;;   ((c-mode c++-mode) . google-set-c-style)
-;;   (c-mode-common . google-make-newline-indent))
-                                        ; (use-package cc-mode
-                                        ;   :ensure nil
-                                        ;   :config
-                                        ;   (setq flycheck-clang-language-standard "c++11")
-                                        ;   (global-set-key (kbd "C-c C-r") 'compile)
-                                        ;   (global-set-key (kbd "C-c C-t") 'gdb)
-                                        ;   (setq-default c-basic-offset 4)
-                                        ;   (setq flycheck-clang-language-standard "gnu99"))
+(use-package flycheck-popup-tip
+  :if (not (display-graphic-p))
+  :after flycheck
+  :hook (flycheck-mode . flycheck-popup-tip-mode))
 
-;; built-in support sh-mode
-;; (use-package sh-mode)
+;; Go (Tree-sitter)
+(defun my/project-root-or-default ()
+  "Return the current project root directory, or `default-directory'."
+  (if-let* ((proj (project-current)))
+      (project-root proj)
+    default-directory))
 
-;; Install yaml-mode
-(use-package yaml-mode)
+(use-package go-ts-mode
+  :ensure nil
+  :mode "\\.go\\'"
+  :init
+  (let ((gobrew-bin (expand-file-name "~/.gobrew/current/bin")))
+    (when (file-directory-p gobrew-bin)
+      (add-to-list 'exec-path gobrew-bin)))
+  :custom
+  (go-ts-mode-indent-offset 4)
+  :bind (:map go-ts-mode-map
+              ("C-c C-r" . my/project-compile)
+              ("C-c C-i" . my/project-image)
+              ("C-c C-p" . my/project-image-push))
+  :config
+  (with-eval-after-load 'exec-path-from-shell
+    (exec-path-from-shell-copy-envs '("GOPATH" "GO111MODULE" "GOPROXY")))
 
-;; Create a derived major-mode based on yaml-mode
-(define-derived-mode helm-mode yaml-mode "helm"
-  "Major mode for editing kubernetes helm templates")
+  (setq compilation-read-command nil)
 
+  (defvar my/go-tools
+    '("golang.org/x/tools/gopls@latest"
+      "golang.org/x/tools/cmd/goimports@latest"
+      "github.com/josharian/impl@latest"
+      "github.com/fatih/gomodifytags@latest"
+      "github.com/davidrjenni/reftools/cmd/fillstruct@latest"
+      "github.com/golangci/golangci-lint/cmd/golangci-lint@latest")
+    "Go CLI tools installed via `go install'.")
+
+  (defun go-update-tools ()
+    "Install or update Go CLI tools via `go install'."
+    (interactive)
+    (unless (executable-find "go")
+      (user-error "Unable to find `go' in `exec-path'"))
+    (message "Installing Go tools...")
+    (dolist (pkg my/go-tools)
+      (let ((pkg pkg))
+        (set-process-sentinel
+         (start-process "go-tools" "*Go Tools*" "go" "install" "-v" pkg)
+         (lambda (proc _)
+           (let ((status (process-exit-status proc)))
+             (if (= 0 status)
+                 (message "Installed %s" pkg)
+               (message "Failed to install %s (exit %d)" pkg status))))))))
+
+  (defun my/project-compile ()
+    "Run `make build' in the current project root."
+    (interactive)
+    (let ((default-directory (my/project-root-or-default)))
+      (compile "make build")))
+
+  (defun my/project-image ()
+    "Run `make image' in the current project root."
+    (interactive)
+    (let ((default-directory (my/project-root-or-default))
+          (compilation-scroll-output t))
+      (compile "make image")))
+
+  (defun my/project-image-push ()
+    "Run `make push' in the current project root."
+    (interactive)
+    (let ((default-directory (my/project-root-or-default)))
+      (compile "make push"))))
+
+(use-package go-fill-struct
+  :commands go-fill-struct)
+
+(use-package go-impl
+  :commands go-impl)
+
+(use-package go-tag
+  :after go-ts-mode
+  :bind (:map go-ts-mode-map
+              ("C-c t" . go-tag-add)
+              ("C-c T" . go-tag-remove))
+  :custom
+  (go-tag-args '("-transform" "camelcase")))
+
+;; Other languages
 (use-package rust-mode
-  ;; :config
-  ;; (use-package reformatter
-  ;;   :config
-  ;;   (reformatter-define rust-formatter
-  ;;     :program "cargo"
-  ;;     :args '("fmt" "--" "--emit" "stdout")))
-  )
+  :mode "\\.rs\\'")
 
 (use-package lua-mode
-  :mode
-  ("\\.lua$" . lua-mode))
+  :mode "\\.lua\\'")
+
+(use-package yaml-mode
+  :mode "\\.ya?ml\\'")
+
+(define-derived-mode helm-mode yaml-mode "helm"
+  "Major mode for editing Kubernetes Helm templates.")
+
+(use-package markdown-mode
+  :commands (markdown-mode gfm-mode)
+  :mode (("README\\.md\\'" . gfm-mode)
+         ("\\.md\\'"       . gfm-mode)
+         ("\\.markdown\\'" . markdown-mode))
+  :config
+  (when-let* ((pandoc (executable-find "pandoc")))
+    (setq markdown-command pandoc)))
+
+(use-package markdown-toc
+  :commands (markdown-toc-generate-toc markdown-toc-refresh-toc))
 
 (use-package docker
-  :commands docker-mode)
+  :commands docker)
 
 (use-package dockerfile-mode
   :mode "Dockerfile\\'")
 
-(use-package yaml-mode
-  :ensure t)
+(use-package fish-mode
+  :mode "\\.fish\\'")
 
-(use-package markdown-mode
-  :ensure t
-  :commands (markdown-mode gfm-mode)
-  :mode (("README\\.md\\'" . gfm-mode)
-         ("\\.md\\'" . gfm-mode)
-         ("\\.markdown\\'" . markdown-mode))
-  :init
-  (setq markdown-command "/usr/local/bin/pandoc")
-  :config)
-(use-package markdown-toc
-  :defer t)
+(use-package groovy-mode
+  :mode "\\.groovy\\'")
 
-(use-package groovy-mode)
-(use-package init-python
-  :ensure nil)
-(use-package init-go
-  :ensure nil)
-(use-package init-haskell
-  :ensure nil)
-(use-package init-typescript
-  :ensure nil)
-(use-package init-flutter
-  :ensure nil)
+;; Local Beancount mode
+(use-package beancount
+  :if (file-directory-p (expand-file-name "plugin/beancount-mode" user-emacs-directory))
+  :load-path "plugin/beancount-mode"
+  :ensure nil
+  :mode ("\\.bean\\'" . beancount-mode))
 
 (provide 'init-languages)
 ;;; init-languages.el ends here
